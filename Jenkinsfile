@@ -114,22 +114,38 @@ pipeline {
         }
 
         stage('Verify Application') {
-            steps {
-                sh '''
-                    set -e
+    steps {
+        sh '''
+            set -e
 
-                    docker compose ps
+            echo "Waiting for NovaTrust Bank application..."
 
-                    curl --fail --silent --show-error \
-                    --retry 12 \
-                    --retry-delay 5 \
-                    --retry-connrefused \
-                    http://127.0.0.1:8080/
+            for attempt in $(seq 1 30); do
 
-                    echo "Application verification successful!"
-                '''
-            }
-        }
+                if curl -fsS \
+                    --connect-timeout 3 \
+                    --max-time 10 \
+                    http://127.0.0.1:8080/ \
+                    -o /tmp/novatrust-homepage.html; then
+
+                    echo "Application is responding successfully!"
+                    echo "Homepage verification passed."
+                    exit 0
+                fi
+
+                echo "Attempt ${attempt}/30 failed."
+                echo "Waiting 5 seconds before retry..."
+                sleep 5
+            done
+
+            echo "Application did not become ready in time."
+
+            sudo docker logs --tail 80 novatrust-app || true
+
+            exit 1
+        '''
+    }
+}
     }
 
     post {
