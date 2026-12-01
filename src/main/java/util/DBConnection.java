@@ -6,19 +6,32 @@ import java.sql.SQLException;
 
 public class DBConnection {
 
-    private static final String URL = "jdbc:mysql://localhost:3306/your-database-name";
-    private static final String USER = "user-name";
-    private static final String PASSWORD = "your-password";
+    private static final String URL =
+            System.getenv("DB_URL");
+
+    private static final String USER =
+            System.getenv("DB_USER");
+
+    private static final String PASSWORD =
+            System.getenv("DB_PASSWORD");
 
     private DBConnection() {
     }
 
     public static Connection getConnection() throws SQLException {
+
+        if (URL == null || USER == null || PASSWORD == null) {
+            throw new SQLException(
+                    "Database environment variables are missing!"
+            );
+        }
+
         try {
             Class.forName("com.mysql.cj.jdbc.Driver");
         } catch (ClassNotFoundException e) {
             throw new SQLException("MySQL Driver not found!", e);
         }
+
         return DriverManager.getConnection(URL, USER, PASSWORD);
     }
 }
