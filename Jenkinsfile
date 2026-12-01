@@ -44,7 +44,6 @@ pipeline {
                     sh '''
                         set +x
                         set -e
-
                         umask 077
 
                         printf 'DB_PASSWORD=%s\\nMYSQL_ROOT_PASSWORD=%s\\n' \
@@ -58,27 +57,59 @@ pipeline {
             }
         }
 
-        stage('Verify Database') {
+        stage('Initialize Database') {
             steps {
-                sh '''
-                    set -e
+                withCredentials([
+                    string(
+                        credentialsId: 'novatrust-mysql-root-password',
+                        variable: 'MYSQL_ROOT_PASSWORD'
+                    )
+                ]) {
+                    sh '''
+                        set +x
+                        set -e
 
-                    echo "Waiting for MySQL to become ready..."
+                        echo "Waiting for MySQL..."
 
-                    for i in $(seq 1 30); do
-                        if docker exec novatrust-db \
-                            mysqladmin ping -h 127.0.0.1 --silent; then
-                            echo "MySQL is ready!"
-                            exit 0
+                        for i in $(seq 1 30); do
+                            if docker exec novatrust-db \
+                                mysqladmin ping -h 127.0.0.1 --silent; then
+                                echo "MySQL is ready!"
+                                break
+                            fi
+
+                            if [ "$i" -eq 30 ]; then
+                                echo "MySQL did not become ready."
+                                docker logs --tail 50 novatrust-db
+                                exit 1
+                            fi
+
+                            sleep 5
+                        done
+
+                        TABLE_COUNT=$(docker exec \
+                            -e MYSQL_PWD="$MYSQL_ROOT_PASSWORD" \
+                            novatrust-db \
+                            mysql -uroot -Nse \
+                            "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='novatrustbank';")
+
+                        echo "Existing tables: $TABLE_COUNT"
+
+                        if [ "$TABLE_COUNT" -eq 0 ]; then
+                            echo "Database is empty. Importing schema..."
+
+                            docker exec -i \
+                                -e MYSQL_PWD="$MYSQL_ROOT_PASSWORD" \
+                                novatrust-db \
+                                mysql -uroot novatrustbank \
+                                < database/novatrust_schema.sql
+
+                            echo "Database schema imported successfully!"
+                        else
+                            echo "Tables already exist. Skipping schema import."
                         fi
-
-                        sleep 5
-                    done
-
-                    echo "MySQL did not become ready."
-                    docker logs --tail 50 novatrust-db
-                    exit 1
-                '''
+                    '''
+                }
             }
         }
 
@@ -94,6 +125,8 @@ pipeline {
                     --retry-delay 5 \
                     --retry-connrefused \
                     http://127.0.0.1:8080/
+
+                    echo "Application verification successful!"
                 '''
             }
         }
@@ -107,7 +140,7 @@ pipeline {
         }
 
         success {
-            echo 'NovaTrust deployment successful!'
+            echo 'NovaTrust CI/CD deployment successful!'
         }
 
         failure {
